@@ -90,6 +90,7 @@ def display_attribution_results(
         st.subheader("Hit rate by rupee alpha")
         st.dataframe(hit_df, width="stretch", hide_index=True)
         st.subheader("Category-level attribution")
+        st.caption("Each interval uses the latest size band at its start. Stocks without a size band are grouped under Small.")
         st.dataframe(cat_df, width="stretch", hide_index=True)
 
         calculate, reset = st.columns([3, 1])

@@ -416,71 +416,46 @@ def _compute_attribution(
     }])
     stock_df = stock_df.sort_values("Alpha contribution (Rs.)", ascending=False)
 
-    # Category-level attribution (unchanged)
-    categories = ["Large", "Mid", "Small", "Cash"]
+    # Assign each interval's positions once so contribution and CAGR use the same categories.
+    size_bands = ("Large", "Mid", "Small", "Micro")
+    categories = (*size_bands, "Cash")
     cat_fund = {c: 0.0 for c in categories}
     cat_bench = {c: 0.0 for c in categories}
+    cat_fund_gross = {c: 1.0 for c in categories}
+    cat_bench_gross = {c: 1.0 for c in categories}
+    cat_months = {c: 0 for c in categories}
 
-    contrib_f_df = pd.DataFrame(contrib_fund, index=t1, columns=instr_cols)
-    contrib_b_df = pd.DataFrame(contrib_bm, index=t1, columns=instr_cols)
-
-    for i in range(len(t0)):
-        start_m = t0[i]
-        end_m = t1[i]
-        for instr in instr_cols:
-            if instr in cash_keys or instr.startswith("CASH::") or instr.startswith("NOACE::"):
+    for i, start_m in enumerate(t0):
+        category_members = {c: [] for c in categories}
+        for j, instr in enumerate(instr_cols):
+            unmapped_non_equity = instr.startswith("NOACE::") and instr not in equity_keys
+            if instr in cash_keys or instr.startswith("CASH::") or unmapped_non_equity:
                 cat = "Cash"
             else:
                 band = str(size_lookup.get((start_m, instr), "")).strip()
-                cat = band if band in {"Large", "Mid", "Small"} else "Large"
-            cat_fund[cat] += float(contrib_f_df.loc[end_m, instr])
-            cat_bench[cat] += float(contrib_b_df.loc[end_m, instr])
+                cat = band if band in size_bands else "Small"
+            category_members[cat].append(j)
 
-    r_instr_df = pd.DataFrame(r0, index=t1, columns=instr_cols)
-    r_bm_df = pd.DataFrame(rb, index=t1, columns=instr_cols)
-    w_start_df = w0_df.copy()
-
-    cat_cagr = {}
-    cat_bm_cagr = {}
-
-    for cat in categories:
-        gross_cat = 1.0
-        gross_bm_cat = 1.0
-        m_count = 0
-        for i in range(len(t0)):
-            start_m = t0[i]
-            end_m = t1[i]
-
-            members = []
-            for instr in instr_cols:
-                if cat == "Cash":
-                    if instr in cash_keys or instr.startswith("CASH::") or instr.startswith("NOACE::"):
-                        members.append(instr)
-                else:
-                    if instr in cash_keys or instr.startswith("CASH::") or instr.startswith("NOACE::"):
-                        continue
-                    band = str(size_lookup.get((start_m, instr), "")).strip()
-                    band = band if band in {"Large", "Mid", "Small"} else "Large"
-                    if band == cat:
-                        members.append(instr)
-
-            if not members:
-                continue
-            denom = float(w_start_df.loc[start_m, members].sum())
+        for cat, members in category_members.items():
+            cat_fund[cat] += float(contrib_fund[i, members].sum())
+            cat_bench[cat] += float(contrib_bm[i, members].sum())
+            weights = w0[i, members]
+            denom = float(weights.sum())
             if denom <= 0:
                 continue
 
-            r_cat = float((w_start_df.loc[start_m, members] * r_instr_df.loc[end_m, members]).sum() / denom)
-            r_cat_bm = float((w_start_df.loc[start_m, members] * r_bm_df.loc[end_m, members]).sum() / denom)
+            r_cat = float((weights * r0[i, members]).sum() / denom)
+            r_cat_bm = float((weights * rb[i, members]).sum() / denom)
+            cat_fund_gross[cat] *= 1.0 + r_cat
+            cat_bench_gross[cat] *= 1.0 + r_cat_bm
+            cat_months[cat] += period_months[i]
 
-            gross_cat *= (1.0 + r_cat)
-            gross_bm_cat *= (1.0 + r_cat_bm)
-            m_count += period_months[i]
-
-        if m_count > 0:
-            yrs = m_count / 12.0
-            cat_cagr[cat] = gross_cat ** (1.0 / yrs) - 1.0
-            cat_bm_cagr[cat] = gross_bm_cat ** (1.0 / yrs) - 1.0
+    cat_cagr = {}
+    cat_bm_cagr = {}
+    for cat, held_months in cat_months.items():
+        if held_months > 0:
+            cat_cagr[cat] = cat_fund_gross[cat] ** (12.0 / held_months) - 1.0
+            cat_bm_cagr[cat] = cat_bench_gross[cat] ** (12.0 / held_months) - 1.0
         else:
             cat_cagr[cat] = np.nan
             cat_bm_cagr[cat] = np.nan
